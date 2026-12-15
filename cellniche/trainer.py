@@ -122,14 +122,24 @@ def run(args):
     if use_epochs:
         for epoch in range(1, args.epochs + 1):
             model.train()
-            for (bs, n_id, adjs), adj_batch, *rest in train_loader:
+            for (bs, n_id, adjs), adj_batch, *rest, batch in train_loader:
                 # Move subgraph to device
                 adjs = [adj.to(device) for adj in adjs]
                 adj_batch = adj_batch.to(device)
 
                 # Generate positive mask
                 features = expr if args.embedding_type == "pheno_expr" else x
-                pos_mask = get_positivePairs(adj_batch, features, strategy=args.strategy)
+                
+                if args.strategy != "freq":
+                    features = _select_batch_features(
+                        features, n_id, bs, adj_batch, batch
+                    )
+                
+                pos_mask = get_positivePairs(
+                    adj_batch,
+                    features,
+                    strategy=args.strategy
+                )
 
                 optimizer.zero_grad()
                 z, proj_z, rec_expr, target_expr = model(x[n_id], adjs=adjs)
@@ -152,14 +162,24 @@ def run(args):
     elif use_steps:
         while step < args.max_steps:
             model.train()
-            for (bs, n_id, adjs), adj_batch, *rest in train_loader:
+            for (bs, n_id, adjs), adj_batch, *rest, batch in train_loader:
                 # Move subgraph to device
                 adjs = [adj.to(device) for adj in adjs]
                 adj_batch = adj_batch.to(device)
 
                 # Generate positive mask
                 features = expr if args.embedding_type == "pheno_expr" else x
-                pos_mask = get_positivePairs(adj_batch, features, strategy=args.strategy)
+                
+                if args.strategy != "freq":
+                    features = _select_batch_features(
+                        features, n_id, bs, adj_batch, batch
+                    )
+                
+                pos_mask = get_positivePairs(
+                    adj_batch,
+                    features,
+                    strategy=args.strategy
+                )
 
                 optimizer.zero_grad()
                 z, proj_z, rec_expr, target_expr = model(x[n_id], adjs=adjs)
@@ -216,3 +236,17 @@ def run(args):
         logging.info(f"Saved embeddings to {output_file}")
     
     return adata
+
+def _select_batch_features(features, n_id, bs, adj_batch, batch):
+    """Align molecular features with the target cells of the positive-pair mask."""
+
+    if tuple(adj_batch.sparse_sizes()) != (bs, bs):
+        raise ValueError(
+            "Positive-pair adjacency does not match target batch size"
+        )
+
+    if batch.numel() != bs or not torch.equal(n_id[:bs], batch):
+        raise ValueError(
+            "Sampler target IDs do not match the prefix of n_id"
+        )
+    return features[batch.to(features.device)]
