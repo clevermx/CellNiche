@@ -109,6 +109,7 @@ def run(args):
         encoder=encoder,
         decoder_hidden=args.decoder,
         project_hidden=args.projection,
+        tau=getattr(args, "tau", 0.5),
         use_weight=args.use_weight,
         pos_weight_strategy=args.pos_weight_strategy,
         neg_weight_strategy=args.neg_weight_strategy,
@@ -168,6 +169,8 @@ def run(args):
                     )
 
     elif use_steps:
+        if len(train_loader) == 0:
+            raise ValueError("Training loader is empty; reduce batch_size or check input data.")
         while step < args.max_steps:
             model.train()
             for (bs, n_id, adjs), adj_batch, *rest, batch in train_loader:
@@ -206,10 +209,12 @@ def run(args):
                         f"Step {step:04d} "
                         f"contrast_loss={contrast_loss:.4f}, recon_loss={recon_loss:.4f}"
                     )
+                if step >= args.max_steps:
+                    break
     else:
         logging.warning("Neither epochs nor max_steps specified, no training performed.")
     
-    logging.info(f"Training completed in {time.time() - train_start:.2f}s")
+    logging.info(f"Training completed in {time.time() - train_start:.2f}s ({step} optimizer steps)")
 
     # Inference: compute embeddings for all nodes
     model.eval()
