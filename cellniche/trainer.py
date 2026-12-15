@@ -48,6 +48,14 @@ def run(args):
     if expr is not None:
         expr = expr.to(device)
 
+    # Keep the original similarity modality even if the encoder is overridden.
+    similarity_features = expr if args.embedding_type == "pheno_expr" else x
+    encoder_embedding_key = getattr(args, "encoder_embedding_key", None)
+    if encoder_embedding_key is not None:
+        x = _load_encoder_embedding(adata, encoder_embedding_key, x.shape[0]).to(device)
+        logging.info(f"Encoder features: adata.obsm[{encoder_embedding_key!r}], shape={tuple(x.shape)}")
+
+    
     load_end = time.time()
     logging.info(
         f"loading_time: {load_end-load_start:.2f}s"
@@ -128,7 +136,7 @@ def run(args):
                 adj_batch = adj_batch.to(device)
 
                 # Generate positive mask
-                features = expr if args.embedding_type == "pheno_expr" else x
+                features = similarity_features
                 
                 if args.strategy != "freq":
                     features = _select_batch_features(
@@ -168,7 +176,7 @@ def run(args):
                 adj_batch = adj_batch.to(device)
 
                 # Generate positive mask
-                features = expr if args.embedding_type == "pheno_expr" else x
+                features = similarity_features
                 
                 if args.strategy != "freq":
                     features = _select_batch_features(
@@ -250,3 +258,15 @@ def _select_batch_features(features, n_id, bs, adj_batch, batch):
             "Sampler target IDs do not match the prefix of n_id"
         )
     return features[batch.to(features.device)]
+
+def _load_encoder_embedding(adata, key, expected_rows):
+    """Read a dense, cell-aligned encoder feature matrix from AnnData.obsm."""
+    if key not in adata.obsm:
+        raise ValueError(f"Encoder embedding {key!r} not found in adata.obsm")
+
+    values = np.asarray(adata.obsm[key], dtype=np.float32)
+    if values.ndim != 2 or values.shape[0] != expected_rows or values.shape[1] == 0:
+        raise ValueError(f"Encoder embedding {key!r} must have shape (n_cells, n_features)")
+    if not np.isfinite(values).all():
+        raise ValueError(f"Encoder embedding {key!r} contains nonfinite values")
+    return torch.as_tensor(values, dtype=torch.float32)
