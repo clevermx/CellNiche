@@ -129,6 +129,45 @@ def _edge_index_from_squidpy_obsp(
 
     return edge_index
 
+def build_spatial_edge_index(coords, radius=None, k_neighborhood=20):
+    """Original native single-slice spatial graph algorithm, without AnnData."""
+    coords = np.asarray(coords)
+    if radius is not None:
+        nbrs = NearestNeighbors(radius=radius).fit(coords)
+        _, idxs = nbrs.radius_neighbors(coords)
+
+        rows_list, cols_list = [], []
+        for i, neighbors in enumerate(idxs):
+            # remove self-loop
+            neighbors = neighbors[neighbors != i]
+            rows_list.extend([i] * len(neighbors))
+            cols_list.extend(neighbors.tolist())
+
+        rows = np.asarray(rows_list, dtype=np.int64)
+        cols = np.asarray(cols_list, dtype=np.int64)
+
+    else:
+        nbrs = NearestNeighbors(n_neighbors=k_neighborhood + 1).fit(coords)
+        _, idxs = nbrs.kneighbors(coords)
+
+        rows = np.repeat(np.arange(coords.shape[0]), k_neighborhood)
+        cols = idxs[:, 1:].flatten()
+
+    mat = coo_matrix(
+        (np.ones_like(rows), (rows, cols)),
+        shape=(coords.shape[0], coords.shape[0]),
+    )
+    mat = mat + mat.T  # make undirected
+    edge_index = torch.from_numpy(
+        np.vstack(mat.nonzero()).astype(np.int64)
+    )
+
+    neighbors_count = np.array([len(neighbors) for neighbors in idxs])
+    average_neighbors = neighbors_count.mean()
+    logging.info(f"Average number of neighbors per node: {average_neighbors}")
+    return edge_index
+
+
 def load_data(
     data_path: str,
     dataset: str,
@@ -319,39 +358,7 @@ def load_data(
             else:
                 coords = adata.obs[["x", "y"]].to_numpy()
 
-            if radius is not None:
-                nbrs = NearestNeighbors(radius=radius).fit(coords)
-                _, idxs = nbrs.radius_neighbors(coords)
-
-                rows_list, cols_list = [], []
-                for i, neighbors in enumerate(idxs):
-                    # remove self-loop
-                    neighbors = neighbors[neighbors != i]
-                    rows_list.extend([i] * len(neighbors))
-                    cols_list.extend(neighbors.tolist())
-
-                rows = np.asarray(rows_list)
-                cols = np.asarray(cols_list)
-
-            else:
-                nbrs = NearestNeighbors(n_neighbors=k_neighborhood + 1).fit(coords)
-                _, idxs = nbrs.kneighbors(coords)
-
-                rows = np.repeat(np.arange(coords.shape[0]), k_neighborhood)
-                cols = idxs[:, 1:].flatten()
-
-            mat = coo_matrix(
-                (np.ones_like(rows), (rows, cols)),
-                shape=(coords.shape[0], coords.shape[0]),
-            )
-            mat = mat + mat.T  # make undirected
-            edge_index = torch.from_numpy(
-                np.vstack(mat.nonzero()).astype(np.int64)
-            )
-
-            neighbors_count = np.array([len(neighbors) for neighbors in idxs])
-            average_neighbors = neighbors_count.mean()
-            logging.info(f"Average number of neighbors per node: {average_neighbors}")
+            edge_index = build_spatial_edge_index(coords, radius, k_neighborhood)
 
     # 7) Encode true labels from nicheLabels if provided
     if nicheLabels is not None and nicheLabels in adata.obs:
